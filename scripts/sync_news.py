@@ -91,6 +91,8 @@ def main():
     players = json.loads(ranking_path.read_text(encoding="utf-8")).get("players", []) if ranking_path.exists() else []
     lookup = []
     for player in players:
+        if player.get("active") is not True:
+            continue
         name = normalized(player.get("name") or "")
         id = player.get("sleeper_id") or player.get("id")
         if id and len(name.split()) >= 2:

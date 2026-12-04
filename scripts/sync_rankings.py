@@ -16,6 +16,8 @@ from player_trends import player_trends
 
 CALC = "https://api.fantasycalc.com/values/current?isDynasty=false&numQbs=1&numTeams=12&ppr=1&tep=none"
 SKILL = {"QB", "RB", "WR", "TE"}
+ROSTERED = {"ACT", "RES", "PUP", "RSN", "DEV", "IR", "NFI", "PS", "E14"}
+RELEASED = {"CUT", "INA", "NWT", "RFA", "TRC", "TRD", "TRL", "TRT", "UFA", "RSR"}
 WEIGHTS = {"fantasyProsEcr": .4, "fantasyCalcRank": .3, "espn": .2, "sleeper": .1}
 
 
@@ -123,11 +125,7 @@ def rookie_class(players, ids, previous_year, undrafted_team_ids):
             continue
         player = by_sleeper.get(crosswalk.get(pick.get("gsis_id"))) or by_id.get(normalize(name))
         if player is None:
-            player = {"id": normalize(name), "name": name, "position": pos, "team": pick.get("team") or "FA",
-                      "injury": "ACTIVE", "experience": 0, "age": 0, "rank": 9999, "tier": 999,
-                      "projected": 0, "trending": 0}
-            players.append(player)
-            by_id[player["id"]] = player
+            continue
         player.update(isRookie=True, rookieClassYear=year, draftRound=pick["round"],
                       draftPick=pick["pick"], college=pick.get("college"))
     print(f"Rookie class {year}: {sum(player['isRookie'] for player in players)} players")
@@ -165,6 +163,31 @@ def fantasypros_overall(offseason, season, mapped, crosswalk):
     return {}
 
 
+def roster_lookup(season):
+    try:
+        entries = nfl.load_rosters(seasons=[season]).to_dicts()
+    except Exception as error:
+        print(f"Roster lookup unavailable for {season}: {error}")
+        return {}
+    lookup = {}
+    for entry in entries:
+        keys = [("name", normalize(entry.get("full_name")), entry.get("position"))]
+        keys += [(field, str(entry[field])) for field in ("gsis_id", "sleeper_id") if entry.get(field)]
+        for key in keys:
+            lookup.setdefault(key, []).append(entry)
+    print(f"Cross-checked {len(entries)} nflverse roster entries for {season}")
+    return lookup
+
+
+def current_roster(lookup, external, profile, name, position):
+    candidates = lookup.get(("sleeper_id", external)) or lookup.get(("gsis_id", str(profile.get("gsis_id"))))
+    if not candidates:
+        candidates = lookup.get(("name", name, position), [])
+    team = profile.get("team")
+    return max(candidates, key=lambda row: (row.get("week") or 0, row.get("status") == "RET",
+        row.get("team") == team, row.get("status") in ROSTERED), default={})
+
+
 def main():
     path = DATA / "rankings.json"
     base_path = ROOT / "snapshot/players.json"
@@ -177,6 +200,12 @@ def main():
     base_board = json.loads(base_path.read_text(encoding="utf-8")) if base_path.exists() else previous
     board = previous or base_board
     by_id = {player["id"]: player for player in [*base_board["players"], *board["players"]]}
+    now = datetime.now(timezone.utc)
+    season, week, schedule_games = season_context(previous, now)
+    is_offseason = week > 18
+    mode = "offseason" if is_offseason else "in_season"
+    draft_season = max(season, now.year) if is_offseason else season
+    rosters = roster_lookup(draft_season)
     sleeper = get("https://api.sleeper.app/v1/players/nfl").json()
     injuries = {"questionable":"Q", "doubtful":"D", "out":"O", "ir":"IR", "pup":"PUP", "suspended":"O",
                 "q":"Q", "d":"D", "o":"O"}
@@ -185,17 +214,27 @@ def main():
     sleeper_ids = {}
     for external, profile in sleeper.items():
         name, position = profile.get("full_name"), profile.get("position")
-        if not name or not profile.get("active") or position not in SKILL:
+        status = str(profile.get("status") or "").strip().casefold()
+        if not name or profile.get("active") is not True or status in {"retired", "inactive"} or position not in SKILL:
             continue
         id = normalize(name)
         if not id or id in sleeper_ids.values():
             continue
+        roster = current_roster(rosters, external, profile, id, position)
+        roster_status = roster.get("status")
+        if roster_status == "RET":
+            continue
+        team = str(profile.get("team") or "").strip()
+        if team and roster_status in ROSTERED:
+            team = roster.get("team") or team
+        elif roster_status in RELEASED and roster.get("team") == team:
+            team = ""
         sleeper_ids[external] = id
-        if profile.get("years_exp") == 0 and profile.get("team"):
+        if profile.get("years_exp") == 0 and team and team != "FA":
             undrafted_team_ids.add(id)
         player = by_id.get(id, {})
         players.append({**player, "id":id, "name":name, "sleeper_id":external,
-                        "team":profile.get("team") or "FA", "position":position,
+                        "team":team or "FA", "active":True, "position":position,
                         "depth":profile.get("depth_chart_order"), "depthPosition":profile.get("depth_chart_position"),
                         "injury":injuries.get(str(profile.get("injury_status") or "").casefold(),"ACTIVE"),
                         "experience":profile.get("years_exp") or 0, "age":profile.get("age") or 0,
@@ -205,11 +244,6 @@ def main():
     ids = nfl.load_ff_playerids().to_dicts()
     fp_ids = {str(row.get("fantasypros_id") or row.get("fp_id")):sleeper_ids[str(row["sleeper_id"])]
               for row in ids if str(row.get("sleeper_id")) in sleeper_ids}
-    now = datetime.now(timezone.utc)
-    season, week, schedule_games = season_context(previous, now)
-    is_offseason = week > 18
-    mode = "offseason" if is_offseason else "in_season"
-    draft_season = max(season, now.year) if is_offseason else season
     print(f"{mode}: {season} Week {week}")
     rookie_year = rookie_class(players, ids, previous.get("rookieClassYear"), undrafted_team_ids)
     for player in players:
@@ -225,9 +259,10 @@ def main():
             if id and value is not None:
                 result.setdefault(id, value)
         return result
-    refresh(players, "fantasyProsEcr", lambda: fantasypros_overall(is_offseason, draft_season, mapped, fp_ids))
+    has_current_ecr = refresh(players, "fantasyProsEcr", lambda: fantasypros_overall(is_offseason, draft_season, mapped, fp_ids))
+    has_weekly_ecr = False
     if not is_offseason:
-        refresh(players, "fantasyProsWeeklyEcr", lambda: mapped(
+        has_weekly_ecr = refresh(players, "fantasyProsWeeklyEcr", lambda: mapped(
             (r for r in nfl.load_ff_rankings(type="week").to_dicts()
              if r.get("page") in {"qb", "ppr-rb", "ppr-wr", "ppr-te"}),
             "fantasypros_id", "ecr", fp_ids))
@@ -267,7 +302,7 @@ def main():
             for item in items:
                 player = item.get("player",item)
                 value = rank(player.get("draftRanksByRankType",{}).get("PPR",{}).get("rank"))
-                if value is not None and (id:=normalize(player.get("fullName"))):
+                if player.get("active") is not False and value is not None and (id:=normalize(player.get("fullName"))):
                     result[id] = value
             return result
         direct = extract(get(base+"/players?view=players_wl",headers=headers).json())
@@ -275,8 +310,14 @@ def main():
             return direct
         headers["x-fantasy-filter"] = json.dumps({"players":query})
         return extract(get(base+"/segments/0/leaguedefaults/3?view=kona_player_info",headers=headers).json())
-    if not refresh(players, "espn", lambda: espn(draft_season)) and draft_season != season:
+    has_current_espn = refresh(players, "espn", lambda: espn(draft_season))
+    if not has_current_espn and draft_season != season:
         refresh(players, "espn", lambda: espn(season))
+    players = [p for p in players if p["team"] != "FA" or (
+        (has_current_ecr and rank(p.get("fantasyProsEcr")) is not None)
+        or (has_weekly_ecr and rank(p.get("fantasyProsWeeklyEcr")) is not None)
+        or (has_current_espn and rank(p.get("espn")) is not None)
+    )]
     for player in players:
         valid = [(value,weight) for field,weight in WEIGHTS.items() if (value:=rank(player.get(field),500 if field=="sleeper" else math.inf)) is not None]
         player["rankSourceCount"] = len(valid)
@@ -348,7 +389,7 @@ def main():
             metric = matchups["defenseVsPosition"].get(opponent["opponent"], {}).get(player["position"]) if opponent else None
             player["matchup"] = {**opponent, **metric} if metric else None
     write_if_changed(path, {
-        "season": season, "week": week, "mode": mode, "rookieClassYear": rookie_year,
+        "season": season, "week": week, "mode": mode, "rookieClassYear": rookie_year, "activePlayersOnly": True,
         "players": players, "sources": board.get("sources", []), "fantasyCalcCheckedAt": calc_checked,
         "fantasyCalcDynastyCheckedAt": dynasty_checked, "matchups": matchups,
     })
