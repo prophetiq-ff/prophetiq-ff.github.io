@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   sync-rankings:
-    if: github.repository == 'gamoffats2-png/prophetiq-public' && github.ref == 'refs/heads/main'
+    if: github.repository == 'prophetiq-ff/prophetiq-ff.github.io' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
