@@ -57,7 +57,7 @@ def schedule_weather(schedule, week, now, previous):
     games = {}
     locations = set()
     for raw in regular:
-        if raw["week"] not in {week, week + 1} or week > 18:
+        if raw["week"] not in {week, week + 1} and raw.get("result") is None:
             continue
         home, away = (aliases.get(raw[field], raw[field]) for field in ("home_team", "away_team"))
         venue = stadium_for({**raw, "home_team": home})
@@ -92,6 +92,8 @@ def schedule_weather(schedule, week, now, previous):
         home_total = (total-spread)/2 if total is not None and spread is not None else None
         records.append({
             "game_id": game_id, "kickoff_at": kickoff, "home": home, "away": away,
+            "homeScore": raw.get("home_score") if raw.get("result") is not None else None,
+            "awayScore": raw.get("away_score") if raw.get("result") is not None else None,
             "week": raw["week"], "date": str(raw["gameday"]), "stadium": raw.get("stadium"),
             "total": total, "spread": spread, "homeTotal": home_total,
             "awayTotal": total-home_total if total is not None and home_total is not None else None,

@@ -2,7 +2,14 @@ name: Sync Live Rankings & Matchups
 
 on:
   schedule:
-    - cron: "15 */4 * * *"
+    - cron: "15 */4 * * 2,3,5,6"
+      timezone: "America/Los_Angeles"
+    - cron: "30 13 * * 0"
+      timezone: "America/Los_Angeles"
+    - cron: "0 17 * * 0"
+      timezone: "America/Los_Angeles"
+    - cron: "0 21 * * 0,1,4"
+      timezone: "America/Los_Angeles"
     - cron: "2 8 * * 2"
   workflow_dispatch:
 
