@@ -13,6 +13,7 @@ import requests
 from sync_news import DATA, ROOT, write_if_changed
 from matchup_ratings import ratings
 from player_trends import player_trends
+from rankings_schedule import schedule_weather
 
 CALC = "https://api.fantasycalc.com/values/current?isDynasty=false&numQbs=1&numTeams=12&ppr=1&tep=none"
 SKILL = {"QB", "RB", "WR", "TE"}
@@ -388,10 +389,19 @@ def main():
             opponent = matchups["opponents"].get(player["team"])
             metric = matchups["defenseVsPosition"].get(opponent["opponent"], {}).get(player["position"]) if opponent else None
             player["matchup"] = {**opponent, **metric} if metric else None
+    previous_weather = {(game["game_id"], game.get("kickoff_at")): game
+                        for game in previous.get("games", [])}
+    games, team_schedule = schedule_weather(schedule_games, week, now, previous_weather)
+    for player in players:
+        default_status = "FA" if player["team"] == "FA" else "OFFSEASON" if is_offseason else "TBD"
+        player["schedule"] = team_schedule.get(player["team"], {
+            "status": default_status, "game_id": None, "opponent": None, "kickoff_time": None,
+        })
     write_if_changed(path, {
         "season": season, "week": week, "mode": mode, "rookieClassYear": rookie_year, "activePlayersOnly": True,
         "players": players, "sources": board.get("sources", []), "fantasyCalcCheckedAt": calc_checked,
         "fantasyCalcDynastyCheckedAt": dynasty_checked, "matchups": matchups,
+        "games": games, "teamSchedule": team_schedule, "last_synced": datetime.now(timezone.utc).isoformat(),
     })
 
 
