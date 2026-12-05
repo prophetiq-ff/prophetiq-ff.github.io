@@ -340,6 +340,7 @@ def main():
     matchups = None if is_offseason else previous.get("matchups")
     if matchups and (matchups["season"], matchups["week"]) != (season, week):
         matchups = None
+    stats_feed = previous.get("statsFeed")
     try:
         if not is_offseason and schedule_games:
             stats = nfl.load_player_stats([season]).to_dicts()
@@ -369,19 +370,41 @@ def main():
                         avg=sum(game["dvpRank"] for game in schedule)/3
                         player["playoffSosAvgRank"]=round(avg,2)
                         player["playoffSosTier"]="Easy" if avg>=20 else "Neutral" if avg>=13 else "Tough"
-                def optional(loader):
-                    try:
-                        return loader().to_dicts()
-                    except Exception as error:
-                        print(f"Optional trend feed: {error}")
-                        return []
-                opportunities=optional(lambda:nfl.load_ff_opportunity(seasons=[season],stat_type="weekly"))
-                snaps=optional(lambda:nfl.load_snap_counts(seasons=[season]))
-                trends=player_trends(stats,opportunities,snaps,week,ids,sleeper_ids)
-                for player in players:
-                    if player["id"] in trends:
-                        player.update(trends[player["id"]])
-                print(f"Matchup ratings: {len(current)} defenses for {season} Week {week}")
+            def optional(loader):
+                try:
+                    return loader().to_dicts()
+                except Exception as error:
+                    print(f"Optional trend feed: {error}")
+                    return []
+            opportunities=optional(lambda:nfl.load_ff_opportunity(seasons=[season],stat_type="weekly"))
+            snaps=optional(lambda:nfl.load_snap_counts(seasons=[season]))
+            trends=player_trends(stats,opportunities,snaps,week+1,ids,sleeper_ids)
+            coverage = sorted({(int(row["week"]), row.get("team") or row.get("recent_team") or "")
+                               for row in stats if row.get("season_type")=="REG" and row["week"]<=week})
+            snap_coverage = sorted({(int(row["week"]), row.get("team") or "")
+                                    for row in snaps if row.get("game_type")=="REG" and row["week"]<=week})
+            target_coverage = sorted({(int(row["week"]), row.get("team") or row.get("recent_team") or "")
+                                      for row in stats if row.get("season_type")=="REG" and row["week"]<=week
+                                      and row.get("target_share") is not None})
+            feed = {"season":season, "boxScores":[list(row) for row in coverage],
+                    "snaps":[list(row) for row in snap_coverage], "targets":[list(row) for row in target_coverage]}
+            prior = stats_feed or {}
+            changed = any(prior.get(key)!=value for key,value in feed.items())
+            completed = {(g["week"], "LAR" if g[field]=="LA" else g[field])
+                         for g in schedule_games if g["game_type"]=="REG" and g["week"]==week
+                         and g.get("result") is not None for field in ("home_team","away_team")}
+            pending = bool(completed - (set(coverage) & set(snap_coverage) & set(target_coverage)))
+            stats_feed = {**feed, "stats_last_synced_at":datetime.now(timezone.utc).isoformat() if changed else prior.get("stats_last_synced_at"),
+                          "status":"updated" if changed and not pending else "waiting"}
+            for player in players:
+                if player["id"] in trends:
+                    player.update(trends[player["id"]])
+            for position in SKILL:
+                leaders=sorted((p for p in players if p["position"]==position and p["id"] in trends),
+                               key=lambda p:-p["current"]["points"])
+                for index, player in enumerate(leaders,1):
+                    player["current"]["finish"]=index
+            print(f"Matchup ratings: {len(current)} defenses for {season} Week {week}")
     except (requests.RequestException, ValueError, KeyError, TypeError, OSError) as error:
         print(f"Matchup refresh: keeping prior ratings ({error})")
     if matchups and matchups.get("opponents"):
@@ -401,7 +424,7 @@ def main():
         "season": season, "week": week, "mode": mode, "rookieClassYear": rookie_year, "activePlayersOnly": True,
         "players": players, "sources": board.get("sources", []), "fantasyCalcCheckedAt": calc_checked,
         "fantasyCalcDynastyCheckedAt": dynasty_checked, "matchups": matchups,
-        "games": games, "teamSchedule": team_schedule, "last_synced": datetime.now(timezone.utc).isoformat(),
+        "games": games, "teamSchedule": team_schedule, "statsFeed": stats_feed, "last_synced": datetime.now(timezone.utc).isoformat(),
     })
 
 

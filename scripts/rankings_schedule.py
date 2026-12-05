@@ -1,6 +1,7 @@
 """Build a single schedule and kickoff-weather snapshot for the rankings sync."""
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
+from math import isfinite
 from zoneinfo import ZoneInfo
 
 import requests
@@ -85,10 +86,15 @@ def schedule_weather(schedule, week, now, previous):
             weather = prior
         else:
             weather = weather_at(slots.get(coords, []), start) if start else normalize_weather(tbd=True)
+        total, spread = raw.get("total_line"), raw.get("spread_line")
+        total = total if isinstance(total, (int, float)) and isfinite(total) else None
+        spread = -spread if isinstance(spread, (int, float)) and isfinite(spread) else None
+        home_total = (total-spread)/2 if total is not None and spread is not None else None
         records.append({
             "game_id": game_id, "kickoff_at": kickoff, "home": home, "away": away,
             "week": raw["week"], "date": str(raw["gameday"]), "stadium": raw.get("stadium"),
-            "total": raw.get("total_line"), "spread": None, "homeTotal": None, "awayTotal": None,
+            "total": total, "spread": spread, "homeTotal": home_total,
+            "awayTotal": total-home_total if total is not None and home_total is not None else None,
             "fallback": False, "source": "nflverse", "weather": weather, "props": {},
         })
         if raw["week"] == week:
