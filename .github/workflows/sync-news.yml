@@ -4,16 +4,16 @@ on:
   schedule:
     - cron: "7,37 * * * *"
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: write
 
-concurrency:
-  group: sync-news
-  cancel-in-progress: true
-
 jobs:
   sync-news:
+    concurrency:
+      group: sync-news
+      cancel-in-progress: false
     if: github.repository == 'prophetiq-ff/prophetiq-ff.github.io' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 8
