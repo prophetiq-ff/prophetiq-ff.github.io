@@ -92,7 +92,7 @@ def normalize_weather(*,temp=None,wind=None,gust=None,label=None,provider=None,d
     show_gust=gust_mph is not None and (gust>=20 or wind_mph is not None and gust>=wind+8)
     wind_label=None if wind_mph is None else f"{wind_mph} mph"+(f" (G {gust_mph})" if show_gust else "")
     if bye or dome:
-        status,venue,tag,summary=("BYE",None,"BYE","BYE — No game this week") if bye else ("DOME","Dome","Dome","Dome — Weather neutral")
+        status,venue,tag,summary=("BYE",None,"BYE","BYE — No game this week") if bye else ("DOME","Dome","Dome","Dome - Neutral")
         return dict(weather_status=status,venue_type=venue,temp_f=None,wind_mph=None,gust_mph=None,wind_label=None,
             precip_label=None,weather_tag=tag,weather_summary=summary,alert=False)
     if tbd:
