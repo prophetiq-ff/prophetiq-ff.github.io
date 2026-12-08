@@ -15,6 +15,7 @@ from matchup_ratings import ratings
 from player_trends import player_trends
 from rankings_schedule import schedule_weather
 from ingest.game_pace import refresh_pace
+from ingest.dynasty_trade import dynasty_snapshot
 
 CALC = "https://api.fantasycalc.com/values/current?isDynasty=false&numQbs=1&numTeams=12&ppr=1&tep=none"
 SKILL = {"QB", "RB", "WR", "TE"}
@@ -289,8 +290,20 @@ def main():
             return checked
 
     calc_checked = refresh_calc(CALC, previous.get("fantasyCalcCheckedAt"), "fantasyCalcRank", "fantasyCalcValue")
-    dynasty_checked = refresh_calc(CALC.replace("isDynasty=false", "isDynasty=true"),
-                                   previous.get("fantasyCalcDynastyCheckedAt"), "dynastyRank", "dynastyValue")
+    espn_ids = {str(row["espn_id"]): sleeper_ids[str(row["sleeper_id"])] for row in ids
+                if row.get("espn_id") and str(row.get("sleeper_id")) in sleeper_ids}
+    dynasty_trade = dynasty_snapshot(previous.get("dynastyTrade", {}), normalize,
+                                     sleeper_ids=sleeper_ids, espn_ids=espn_ids, now=now)
+    baseline = dynasty_trade["formats"].get("1:1:none")
+    dynasty_checked = baseline["checkedAt"] if baseline else previous.get("fantasyCalcDynastyCheckedAt")
+    if baseline:
+        dynasty_by_player = {asset["playerId"]: asset_id for asset_id, asset in dynasty_trade["assets"].items()
+                             if asset["kind"] == "player" and asset_id in baseline["values"]}
+        for player in players:
+            asset_id = dynasty_by_player.get(player["id"])
+            player["dynastyRank"] = baseline["ranks"].get(asset_id)
+            player["dynastyValue"] = baseline["values"].get(asset_id)
+    print(f"FantasyCalc dynasty: {len(dynasty_trade['formats'])} formats, {len(dynasty_trade['assets'])} assets")
     refresh(players, "sleeper", lambda: mapped(
         ({"external": k, "value": v.get("search_rank")} for k,v in sleeper.items()),
         "external", "value", sleeper_ids, 500))
@@ -427,7 +440,7 @@ def main():
     write_if_changed(path, {
         "season": season, "week": week, "mode": mode, "rookieClassYear": rookie_year, "activePlayersOnly": True,
         "players": players, "sources": board.get("sources", []), "fantasyCalcCheckedAt": calc_checked,
-        "fantasyCalcDynastyCheckedAt": dynasty_checked, "matchups": matchups,
+        "fantasyCalcDynastyCheckedAt": dynasty_checked, "dynastyTrade": dynasty_trade, "matchups": matchups,
         "games": games, "teamSchedule": team_schedule, "statsFeed": stats_feed, "last_synced": datetime.now(timezone.utc).isoformat(),
     })
 
