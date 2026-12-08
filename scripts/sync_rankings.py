@@ -14,6 +14,7 @@ from sync_news import DATA, ROOT, write_if_changed
 from matchup_ratings import ratings
 from player_trends import player_trends
 from rankings_schedule import schedule_weather
+from ingest.game_pace import refresh_pace
 
 CALC = "https://api.fantasycalc.com/values/current?isDynasty=false&numQbs=1&numTeams=12&ppr=1&tep=none"
 SKILL = {"QB", "RB", "WR", "TE"}
@@ -415,6 +416,9 @@ def main():
     previous_weather = {(game["game_id"], game.get("kickoff_at")): game
                         for game in previous.get("games", [])}
     games, team_schedule = schedule_weather(schedule_games, week, now, previous_weather)
+    pace_status = refresh_pace(games, season, {game["game_id"]: game for game in previous_weather.values()}
+                               if previous.get("season") == season else {})
+    print(f"Game pace: {pace_status}")
     for player in players:
         default_status = "FA" if player["team"] == "FA" else "OFFSEASON" if is_offseason else "TBD"
         player["schedule"] = team_schedule.get(player["team"], {
