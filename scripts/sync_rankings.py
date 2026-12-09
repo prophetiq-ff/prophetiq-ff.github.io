@@ -218,7 +218,7 @@ def main():
     for external, profile in sleeper.items():
         name, position = profile.get("full_name"), profile.get("position")
         status = str(profile.get("status") or "").strip().casefold()
-        if not name or profile.get("active") is not True or status in {"retired", "inactive"} or position not in SKILL:
+        if not name or profile.get("active") is not True or status in {"retired", "inactive"} or position not in SKILL | {"K"}:
             continue
         id = normalize(name)
         if not id or id in sleeper_ids.values():
@@ -349,7 +349,7 @@ def main():
     main_board = ranked[:300]
     if is_offseason:
         main_board += sorted((p for p in players if p.get("dynastyRank")), key=lambda p: p["dynastyRank"])[:300]
-    selected = {p["id"]: p for p in [*main_board, *(p for p in players if p["isRookie"])]}
+    selected = {p["id"]: p for p in [*main_board, *(p for p in players if p["isRookie"] or (p["position"]=="K" and p["team"]!="FA"))]}
     players = list(selected.values())
     matchups = None if is_offseason else previous.get("matchups")
     if matchups and (matchups["season"], matchups["week"]) != (season, week):
